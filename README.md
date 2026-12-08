@@ -1,5 +1,7 @@
 # 🎵 JioSaavn to Spotify Playlist Sync *(Spotify → JioSaavn coming soon!)*
 
+> **100% free** — all you need is a **Spotify Premium** account (for creating the Spotify developer app), nothing else!
+
 A fast, local Python CLI to migrate your **JioSaavn playlists to Spotify** — fuzzy-matched, deduplicated, and rate-limit safe.  
 *(Vice versa — **Spotify to JioSaavn** — is up next on the roadmap! 🚧)*
 
