@@ -21,15 +21,30 @@ def save_unmatched(rows: list[dict], out_path: Path) -> None:
 
 
 def sync_jiosaavn_to_spotify(args: argparse.Namespace) -> None:
-    client_id = os.getenv("SPOTIFY_CLIENT_ID")
-    client_secret = os.getenv("SPOTIFY_CLIENT_SECRET")
-    redirect_uri = os.getenv("SPOTIFY_REDIRECT_URI", "http://127.0.0.1:8888/callback")
+    if args.temp_token:
+        access_token = os.getenv("SPOTIFY_ACCESS_TOKEN", "").strip()
+        if not access_token:
+            raise SystemExit("Missing SPOTIFY_ACCESS_TOKEN in .env (required with --temp-token)")
+        spotify = SpotifyClient(access_token=access_token)
+    else:
+        client_id = os.getenv("SPOTIFY_CLIENT_ID")
+        client_secret = os.getenv("SPOTIFY_CLIENT_SECRET")
+        redirect_uri = os.getenv("SPOTIFY_REDIRECT_URI", "http://127.0.0.1:8888/callback")
 
-    if not client_id or not client_secret:
-        raise SystemExit("Missing SPOTIFY_CLIENT_ID or SPOTIFY_CLIENT_SECRET in .env")
+        if not client_id or not client_secret:
+            raise SystemExit("Missing SPOTIFY_CLIENT_ID or SPOTIFY_CLIENT_SECRET in .env")
+
+        if args.reauth:
+            cache_file = Path(".cache")
+            if cache_file.exists():
+                cache_file.unlink()
+                print("Cleared cached Spotify token (.cache).")
+
+        spotify = SpotifyClient(
+            client_id, client_secret, redirect_uri, show_dialog=args.reauth
+        )
 
     saavn = JioSaavnClient(cookie=os.getenv("JIOSAAVN_COOKIE", ""))
-    spotify = SpotifyClient(client_id, client_secret, redirect_uri)
 
     print(f"Fetching JioSaavn playlist: {args.url}")
     playlist_name, tracks = saavn.get_playlist(args.url)
@@ -54,7 +69,7 @@ def sync_jiosaavn_to_spotify(args: argparse.Namespace) -> None:
                 }
             )
             print(f"[{idx}/{len(tracks)}] MISS  ({score:.0f}) | {track.title} - {track.primary_artist}")
-        time.sleep(0.15)  # Light pacing
+        time.sleep(0.05)  # Light pacing to avoid Spotify 429s
 
     print(f"\nMatched: {len(matched_uris)}/{len(tracks)} | Missed: {len(unmatched)}")
 
@@ -97,6 +112,16 @@ def main() -> None:
     parser.add_argument("--public", action="store_true", help="Make new Spotify playlist public")
     parser.add_argument("--dry-run", action="store_true", help="Preview matches without writing")
     parser.add_argument("--threshold", type=float, default=75.0, help="Match confidence (0-100)")
+    parser.add_argument(
+        "--temp-token",
+        action="store_true",
+        help="Use temporary SPOTIFY_ACCESS_TOKEN from .env instead of OAuth client credentials",
+    )
+    parser.add_argument(
+        "--reauth",
+        action="store_true",
+        help="Delete cached .cache token and re-authorize Spotify in browser",
+    )
     args = parser.parse_args()
 
     if args.src == args.dst:

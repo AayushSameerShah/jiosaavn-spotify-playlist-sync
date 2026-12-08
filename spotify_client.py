@@ -13,20 +13,36 @@ class SpotifyClient:
         "playlist-modify-private"
     )
 
-    def __init__(self, client_id: str, client_secret: str, redirect_uri: str):
-        self.auth = SpotifyOAuth(
-            client_id=client_id,
-            client_secret=client_secret,
-            redirect_uri=redirect_uri,
-            scope=self.SCOPES,
-            cache_path=".cache",
-            open_browser=True,
+    def __init__(
+        self,
+        client_id: str = "",
+        client_secret: str = "",
+        redirect_uri: str = "",
+        access_token: str = "",
+        show_dialog: bool = False,
+    ):
+        self._static_token = access_token.strip()
+        self.auth = (
+            None
+            if self._static_token
+            else SpotifyOAuth(
+                client_id=client_id,
+                client_secret=client_secret,
+                redirect_uri=redirect_uri,
+                scope=self.SCOPES,
+                cache_path=".cache",
+                show_dialog=show_dialog,
+                open_browser=True,
+            )
         )
         self.session = requests.Session()
 
     def _headers(self) -> dict:
-        token_info = self.auth.get_access_token()
-        access_token = token_info["access_token"] if isinstance(token_info, dict) else token_info
+        if self._static_token:
+            access_token = self._static_token
+        else:
+            token_info = self.auth.get_access_token()
+            access_token = token_info["access_token"] if isinstance(token_info, dict) else token_info
         return {
             "Authorization": f"Bearer {access_token}",
             "Content-Type": "application/json",
@@ -34,15 +50,28 @@ class SpotifyClient:
 
     def _request(self, method: str, path: str, **kwargs) -> dict:
         url = f"{self.BASE_URL}{path}" if path.startswith("/") else path
-        for attempt in range(3):
+        max_attempts = 5
+        for attempt in range(max_attempts):
             resp = self.session.request(
                 method, url, headers=self._headers(), timeout=15, **kwargs
             )
             if resp.status_code == 429:
-                wait = int(resp.headers.get("Retry-After", 2)) + 1
+                retry_after = float(resp.headers.get("Retry-After", 2))
+                wait = max(1, int(retry_after) + 1)
+                print(
+                    f"[rate-limit] Spotify 429 on {method} {path}; waiting {wait}s "
+                    f"(attempt {attempt + 1}/{max_attempts})...",
+                    flush=True,
+                )
                 time.sleep(wait)
                 continue
-            resp.raise_for_status()
+            if resp.status_code == 401 and self._static_token:
+                raise RuntimeError(
+                    "Temporary SPOTIFY_ACCESS_TOKEN was rejected (401: expired or missing scopes)."
+                )
+            if not resp.ok:
+                print(f"[spotify {resp.status_code}] {resp.text}", flush=True)
+                resp.raise_for_status()
             return resp.json() if resp.text else {}
         raise RuntimeError(f"Spotify rate-limited repeatedly on {method} {path}")
 
